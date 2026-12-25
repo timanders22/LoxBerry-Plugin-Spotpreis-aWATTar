@@ -43,6 +43,8 @@
  *   Befehlsbruecke: Ansagen 20 s, Test-Push 10 s, Abruf 60 s).
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('hours' => 1));
 require_once __DIR__ . '/spot_lib.php';
 
 /* Der unangemeldete Endpunkt legt nichts an (Regeln/05) - siehe
@@ -51,6 +53,7 @@ spot_nur_lesen(true);
 /* P4 (Pruefbericht code, Befund 5): kein Abruf im Netz und kein Zwischenspeicher
  * aus dem Endpunkt - er antwortet aus dem, was der Minutenlauf abgelegt hat. */
 spot_nur_zwischenspeicher(true);
+schaubild_band_http(array('say' => 'ansage', 'saytomorrow' => 'ansage_morgen', 'ptest' => 'testpush', 'refresh' => 'abruf'));
 
 /* ---------------- Token ----------------
  *
@@ -147,7 +150,7 @@ if (!empty($_GET['selftest'])) {
         echo "SELFTEST;OK=0;ERR=KEIN_TOKEN_EINGERICHTET\n" . spot_t('ENDPUNKT.SELFTEST_KEIN_TOKEN') . "\n";
         exit;
     }
-    if ($spot_ist === '' || !hash_equals($spot_soll, $spot_ist)) {
+    if ($spot_ist === '' || !schaubild_band_frei(hash_equals($spot_soll, $spot_ist))) {
         spot_log('Endpunkt abgewiesen: GRUND=SELFTEST_TOKEN, Anrufer '
             . (isset($_SERVER['REMOTE_ADDR']) ? (string) $_SERVER['REMOTE_ADDR'] : '?'));
         http_response_code(403);
@@ -184,7 +187,7 @@ if ($spot_loest_aus && $spot_soll === '') {
 if ($spot_soll !== '') {
     // hash_equals statt ==: ein zeichenweiser Vergleich verraet ueber die
     // Antwortzeit, wie viele Zeichen schon stimmen.
-    if ($spot_ist === '' || !hash_equals($spot_soll, $spot_ist)) {
+    if ($spot_ist === '' || !schaubild_band_frei(hash_equals($spot_soll, $spot_ist))) {
         spot_abweisen('TOKEN', spot_t('ENDPUNKT.TOKEN_FALSCH'));
     }
 }

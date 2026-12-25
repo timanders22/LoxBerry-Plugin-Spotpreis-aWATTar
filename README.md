@@ -8,6 +8,17 @@ per MQTT und als JSON — mit stündlicher Sprachansage und Push-Auslöser.
 Kein Konto, kein API-Key, keine Cloud-Bindung. Kompatibel mit LoxBerry 3.x und
 **LoxBerry 4** (reines PHP, läuft mit PHP 7.4 und 8.x).
 
+## Neu in 1.2.61
+
+- **Berichtigt – ungültige Angaben zur Sprachausgabe:** Steht in der Konfigurationsdatei ein ungültiger Wert (etwa der Port 0 nach einer Bearbeitung von Hand), gilt die Ansage als ausgeschaltet. Bisher arbeitete das Plugin mit dem ungültigen Wert weiter. Der gelbe Kasten über den Reitern nennt das Feld und den Stand, der wirklich gilt.
+- **Berichtigt – Entfernen eines anderen Plugins:** LoxBerry ruft beim Entfernen eines Plugins auch die Entfernungsskripte der Plugins auf, deren Name gleich beginnt. Dieses Plugin prüft jetzt, ob es selbst gemeint ist, und tut sonst nichts.
+- Das Entfernungsskript erkennt das LoxBerry-Verzeichnis nur noch an, wenn darin `config/system/general.json` liegt.
+- **Neuer Reiter „Schaubild“:** Er zeigt die Preise der nächsten Stunden, den Fahrplan der Schaltregeln und das Tagesmittel der letzten 60 Tage; die Schwellen „günstig“ und „teuer“ und die Länge des günstigsten Fensters lassen sich dort ziehen und übernehmen. Ansage, Abruf und Test-Push gehen von dort erst, wenn „Regler im Schaubild dürfen schalten“ angehakt ist (ab Werk aus); der Probelauf zeigt vorher, was gesendet würde, und darunter stehen die letzten 20 Befehle.
+- Die Oberfläche lädt schneller: Der Fahrplan im Reiter *Test* rechnet mit den schon gespeicherten Endpreisen, statt je Stunde die Einstellungen neu zu lesen.
+- Beschriftungen sind mit ihrem Eingabefeld verbunden: Ein Klick auf den Text setzt den Cursor in das Feld, und ein Vorleseprogramm nennt es.
+- Kommt ein Eingabewert als Liste statt als Text, antwortet das Plugin mit „400“ und einer Erklärung statt mit einer PHP-Meldung.
+- Reiter *Test*: Ist ein Eintrag der Sprachausgabe ungültig, nennt die Prüfzeile ihn samt Grund. Bisher stand dort nur, dass die Ansage aus ist.
+
 ## Neu in 1.2.60
 
 - Gemeinsames Sprachmodul 1.5.1 (Beitrag von Liver64, AWM-Abfuhr PR #4): Ist das Plugin Sonos4Lox auf demselben LoxBerry installiert und sind dort Zonen eingerichtet, wird die Sonos-Zone (Sprachausgabe und weitere Ausgabeziele) aus einer Liste gewählt statt von Hand eingetippt. Ohne Sonos4Lox bleibt das Eingabefeld. Ein gespeicherter Zonenname, den Sonos4Lox nicht mehr kennt, bleibt erhalten und wählbar.
@@ -741,7 +752,7 @@ Alle Textdateien dieser Linie führen jetzt **LF** (Hausregel seit
   auf einen zweiten LoxBerry
 - Optional: **eigener Lastgang** statt des eingebauten Haushaltsprofils, damit
   der Tarifvergleich eine Messung wird statt einer Modellrechnung
-- Reiter: Einstellungen, MQTT, Einbindung in Loxone (Schritt für Schritt mit fünf
+- Reiter: Einstellungen, Schaubild, MQTT, Einbindung in Loxone (Schritt für Schritt mit fünf
   Seiten aus dem LoxBerry-Plugins Musterprojekt – je Seite Kasten, Baustein-Tabelle,
   Hinweise und Bild; die ganze Projektdatei:
   <https://github.com/timanders22/LoxBerry-Plugins-Musterprojekt>), Kostenvergleich,

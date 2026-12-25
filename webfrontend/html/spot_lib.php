@@ -34,6 +34,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * Hausherrn 12.11.2026): Einstellungen sichern und zurueckspielen nach denselben Regeln wie in den
  * anderen Linien. Die Beschreibung dieser Linie steht in spot_sicherung_beschreibung(). */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 1.2.58, Regeln/07)
 /* Nachzug Anbieterregel (1.2.40, 29.10.2026): das gemeinsame Stueck der Anbieterregel fuer haus/strompreis
  * (Regeln/07 Nr. 15), byteweise gleich mit der Stammfassung aus Spotpreis Tibber 0.9.33 - nur reine Funktionen
@@ -365,6 +366,7 @@ function spot_vorgaben()
     'notify' => array(),
     'tts' => array(),
     'meldung' => meld_vorgaben(spot_meld_anlaesse(), spot_meld_haken_vorgabe()),     // 1.2.58: Meldungen an SignalBot, ab Werk aus
+    'schaubild' => schaubild_vorgaben(),
     // Fahrplaner (ab 1.2.0): Leistungsbudget und PV-Gutschrift.
     // Vorgabe 0 heisst jeweils "aus" - wer nichts einstellt, bekommt
     // das Verhalten der Fassung davor.
@@ -1005,18 +1007,26 @@ function spot_lade_b($maskiert = true) {
     return $b;
 }
 
+/** Der verwendete Stand mit dem Sprachblock, wie er im Betrieb gilt (ein ungueltiger als 'aus'). */
+function spot_lade_verwendet($cfg = null)
+{
+    if (!is_array($cfg)) { $cfg = spot_config(false); }
+    if (is_array($cfg) && array_key_exists('tts', $cfg)) { $cfg['tts'] = spot_tts($cfg); }
+    return $cfg;
+}
+
 /** Die Lade-Beanstandungen: rohe Dateiwerte gegen den verwendeten Stand ($cfg, sonst spot_config(false)). */
 function spot_lade_beanstandungen($cfg = null, $maskiert = true) {
     $d = spot_lade_roh();
     if ($d === null) { return array(); }
-    return sicherung_lade_beanstandungen(spot_lade_b($maskiert), $d, is_array($cfg) ? $cfg : spot_config(false));
+    return sicherung_lade_beanstandungen(spot_lade_b($maskiert), $d, spot_lade_verwendet($cfg));
 }
 
 /** Vor dem Schreiben: jedes beanstandete Feld, das $cfg nicht geaendert hat, bekommt seinen Dateiwert zurueck. */
 function spot_lade_behalten(array $cfg) {
     $d = spot_lade_roh();
     if ($d === null) { return $cfg; }
-    $v = spot_config(false);
+    $v = spot_lade_verwendet();
     list($cfg, ) = sicherung_lade_behalten($cfg, $d, $v, sicherung_lade_beanstandungen(spot_lade_b(false), $d, $v));
     return $cfg;
 }
@@ -1756,7 +1766,7 @@ function spot_regel_horizont($w, $r, $st) {
  * Rueckgabe: array('plan'=>..., 'belegung'=>ts=>kW, 'slotlen'=>Sekunden,
  *                  'preise'=>ts=>ct)
  */
-function spot_fahrplan($st = null) {
+function spot_fahrplan($st = null, $preise = null) {
     $cfg = spot_config();
     if ($st === null) { $st = spot_state(); }
     $all = array();
@@ -1772,6 +1782,7 @@ function spot_fahrplan($st = null) {
      *     Loxone-Zeile (aus spot_state)    R1=0
      *     Anzeige      (aus spot_fahrplan) aktiv=1, grund=schwelle
      * Dieselbe Regel, derselbe Preis, zwei Antworten. */
+    if (is_array($preise)) { $all = $preise; $heute = $morgen = null; }
     foreach (array($heute, $morgen) as $tag) {
         if (is_array($tag)) {
             foreach ($tag as $ts => $netto) {
@@ -4771,9 +4782,8 @@ function spot_tts($cfg = null) {
     if (!is_array($cfg)) {
         $cfg = spot_config();
     }
-    list($t) = ansage_vervollstaendigen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array(),
-                                        'musicserver');
-    return $t;
+    list($t) = ansage_unbekannte_verwerfen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array());
+    return ansage_block_oder_aus($t + array('mode' => 'musicserver'), spot_ansage_modi());
 }
 
 /** Kontext der gemeinsamen Sprachausgabe: Webport, Kennung dieses Plugins, Datenordner fuer
@@ -5831,6 +5841,7 @@ function spot_wert_mangel($k, $w) {
     if ($k === 'meldung') {     // 1.2.58: Block der Meldungen an SignalBot (gemeinsames Modul meldung.php)
         return meld_block_pruefen($w, spot_meld_anlaesse()) ? array(array('meldung', array('TYP'))) : array();
     }
+    if ($k === 'schaubild') { return schaubild_block_ok($w) ? array() : array(array('schaubild', array('TYP'))); }
     if ($k === 'ansage_regeln') {     // 1.2.49: gegen den Stamm, wie spot_sicherung_lesen()
         $sp_rg = '';
         return ansage_regeln_wert($w, $sp_rg) !== null ? array()
@@ -5955,6 +5966,7 @@ function spot_sicherung_beschreibung()
         'regeln' => sicherung_liste(array_keys(spot_regel_vorgabe())),
         'notify' => sicherung_block($notify),
         'meldung' => meld_sicherung_knoten(spot_meld_anlaesse(), spot_meld_k()),     // 1.2.58
+        'schaubild' => schaubild_sicherung_knoten(array('t' => 'spot_t')),
         'tts'    => sicherung_block($tts, $tts_knoten)
                     + array('sichern' => 'ansage_sicherung_bereinigen', 'pruefen' => 'spot_sicherung_tts_pruefen'),
         /* S2 (1.2.49): ungueltig = abgewiesen, gueltig = in der Form von ansage_regeln_wert() uebernommen. */
@@ -7806,7 +7818,8 @@ function spot_befehl_ausfuehren($aktion, $quelle = 'http')
                 return array(500, 'REFRESH;OK=0;ERR=MERKER');
             }
             spot_log($mqtt ? 'Abruf ueber MQTT bestellt - der naechste Minutenlauf ruft neu ab.'
-                           : 'Abruf am Endpunkt bestellt (?refresh=1) - der naechste Minutenlauf ruft neu ab.');
+                           : ($quelle === 'web' ? 'Abruf im Schaubild bestellt - der naechste Minutenlauf ruft neu ab.'
+                           : 'Abruf am Endpunkt bestellt (?refresh=1) - der naechste Minutenlauf ruft neu ab.'));
             return array(200, 'REFRESH;OK=1;BESTELLT=1;GESPERRT=0');
         }
         return array(400, 'SPOT;OK=0;ERR=AKTION');

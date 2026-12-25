@@ -121,7 +121,7 @@ if ($sp_ist_post && function_exists('spot_formtoken_ok') && !spot_formtoken_ok()
  * Seite, die nach jedem Absenden auf Einstellungen zurueckspringt - und
  * sucht den Grund an der falschen Stelle. Die Beschriftungen brauchen
  * spot_t() und kommen weiter unten dazu. */
-$sp_reiter_ids = array('settings', 'mqtt', 'loxone', 'costs', 'test', 'log');
+$sp_reiter_ids = array('settings', 'schaubild', 'mqtt', 'loxone', 'costs', 'test', 'log');
 
 $sp_wunsch = isset($_POST['activetab']) ? (string) $_POST['activetab']
     : ((isset($_GET['form']) && is_string($_GET['form'])) ? 'tab-' . $_GET['form']
@@ -742,6 +742,7 @@ if ($sp_ist_post && isset($_POST['save']) && !isset($_POST['meld_test'])) {     
     }
     // Das Token des Endpunkts gehoert nicht ins Formular (eigene Knoepfe).
     $sp_new['token'] = isset($sp_alt['token']) ? $sp_alt['token'] : '';
+    if (isset($sp_alt['schaubild'])) { $sp_new['schaubild'] = $sp_alt['schaubild']; }
     /* Gruppe 27 (1.2.39): haus_speicher_ein steht in diesem Formular (V1, E-E5); die Haken des Reiters MQTT, der
      * Schalter des HTTP-Lesezweigs (Reiter Einbindung) und die Merker (_...) kommen aus dem Bestand - fehlte
      * endpunkt_ein, gaebe die Lese-Regel einer eingerichteten Datei 1, und ein Speichern hier schaltete den
@@ -876,6 +877,16 @@ if ($sp_ist_post && isset($_POST['spot_zurueck'])) {
     }
 }
 
+/* ================= Schaubild (schaubild.php, schaubild_linie.php) ================= */
+$sp_sb = require __DIR__ . '/schaubild_linie.php';
+$sp_sb_felder = spot_fmt() . '<input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
+if (!$sp_ist_post) { schaubild_abruf($sp_sb, $sp_sb_felder); }
+if ($sp_ist_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($sp_sb_ok, $sp_sb_satz) = schaubild_absenden($sp_sb, $_POST);
+    if ($sp_sb_ok) { $sp_note = $sp_sb_satz; } else { $sp_err = $sp_sb_satz; }
+    $sp_tab = 'tab-schaubild';
+}
+
 /* ================= Lade-Beanstandungen: angezeigte Werte uebernehmen (1.2.58) =================
  * Nur mit gesetztem Haken (Entscheidung des Hausherrn 24.11.2026, "Haken im gelben Kasten"); ohne ihn bleibt die Datei
  * byte-gleich. Geschrieben ohne "Dateiwert behalten". */
@@ -885,7 +896,7 @@ if ($sp_ist_post && sicherung_lade_eingang($_POST) !== '') {
         $sp_err = sicherung_t('K_LADE_HAKEN_FEHLT', $sp_lb);
     } else {
         $sp_ld = spot_lade_roh();
-        $sp_lv = spot_config(false);
+        $sp_lv = spot_lade_verwendet();
         $sp_un = array();
         if ($sp_ld !== null) {
             list($sp_lneu, $sp_un) = sicherung_lade_uebernehmen_stand($sp_ld, $sp_lv, sicherung_lade_beanstandungen($sp_lb, $sp_ld, $sp_lv));
@@ -1114,6 +1125,14 @@ ob_start();
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 /* LoxBerry bringt jQuery Mobile mit. Das formatiert JEDES <button> mit eigenem
    Hintergrund UND eigenen Hover-Regeln. Ohne !important steht weisse Schrift
    auf hellgrauem Grund - und beim Ueberfahren weiss auf weiss. Die
@@ -1199,7 +1218,6 @@ ob_start();
    waagrecht fluchten - auch wenn ein Text zweizeilig umbricht */
 .sm-row > div > label:not([style]) { min-height: 2.6em; display: flex; align-items: flex-end; }
 .sm-h3 { color: #4f7d17; font-size: 1.0em; font-weight: 700; margin: 16px 0 2px; }
-.sm-knopfreihe form { margin: 0; display: flex; }
 /* Ein Auswahlfeld muss man als Auswahlfeld erkennen (Regeln/04). Die Raute im
    SVG wird als %23 geschrieben: eine rohe Raute beendet in einer CSS-Adresse
    den Wert. */
@@ -1340,6 +1358,8 @@ $sp_k_gw = function_exists('spot_mqtt_gateway_info') ? spot_mqtt_gateway_info() 
 <div class="sm-tabs">
     <a class="sm-tab<?php echo $sp_tab === 'tab-settings' ? ' sm-active' : ''; ?>"
        data-ziel="tab-settings" href="index.php?form=settings"><?php echo $sp_reiter['tab-settings']; ?></a>
+    <a class="sm-tab<?php echo $sp_tab === 'tab-schaubild' ? ' sm-active' : ''; ?>"
+       data-ziel="tab-schaubild" href="index.php?form=schaubild"><?php echo $sp_reiter['tab-schaubild']; ?></a>
     <a class="sm-tab<?php echo $sp_tab === 'tab-mqtt' ? ' sm-active' : ''; ?>"
        data-ziel="tab-mqtt" href="index.php?form=mqtt"><?php echo $sp_reiter['tab-mqtt']; ?></a>
     <a class="sm-tab<?php echo $sp_tab === 'tab-loxone' ? ' sm-active' : ''; ?>"
@@ -2038,6 +2058,12 @@ if ($sp_x3) { ?>
 </div>
 </div>
 
+<!-- ================= Reiter: Schaubild ================= -->
+<div class="sm-seite<?php echo $sp_tab === 'tab-schaubild' ? ' sm-active' : ''; ?>" id="tab-schaubild">
+<h2><?php echo spot_t('SCHAUBILD.REITER'); ?></h2>
+<?php echo schaubild_reiter_html($sp_sb, $sp_sb_felder); ?>
+</div>
+
 <!-- ================= Reiter: Einbindung in Loxone ================= -->
 <!-- ================= Reiter: MQTT (eigener Reiter seit 1.2.5, Hausstandard) ================= -->
 <div class="sm-seite<?php echo $sp_tab === 'tab-mqtt' ? ' sm-active' : ''; ?>" id="tab-mqtt">
@@ -2540,6 +2566,10 @@ $sp_bs = spot_bausteinseiten();
 $sp_ep = !empty($sp_ep_an);     // O2: nach der Umleitung einmal im GET
 $sp_pruefungen = ($sp_tab === 'tab-test' && function_exists('spot_selbsttest'))
     ? spot_selbsttest($sp_ep) : array();
+if ($sp_pruefungen) {
+    list($sp_sb_ok, $sp_sb_satz) = schaubild_pruefzeile($sp_sb);
+    $sp_pruefungen[] = array('schluessel' => 'SCHAUBILD.PRUEFUNG', 'ok' => $sp_sb_ok ? 1 : 0, 'text' => $sp_sb_satz);
+}
 $sp_haken = 0; $sp_kreuz = 0; $sp_strich = 0;
 foreach ($sp_pruefungen as $sp_z) {
     if ($sp_z['ok'] === 1) { $sp_haken++; } elseif ($sp_z['ok'] === 0) { $sp_kreuz++; } else { $sp_strich++; }
@@ -2578,7 +2608,7 @@ foreach ($sp_pruefungen as $sp_z) {
 <h3 class="sm-h3"><?php echo spot_t('PLAN.H_FAHRPLAN'); ?></h3>
 <p class="sm-small"><?php echo spot_t('PLAN.FAHRPLAN_TEXT'); ?></p>
 <?php
-$sp_fp = spot_fahrplan();
+$sp_fp = $sp_st ? spot_fahrplan($sp_st, isset($sp_st['haus_preise']) && is_array($sp_st['haus_preise']) ? $sp_st['haus_preise'] : null) : spot_fahrplan();
 $sp_bel = $sp_fp['belegung'];
 $sp_sl = (int) $sp_fp['slotlen'];
 $sp_aktiv = array();
@@ -2985,6 +3015,7 @@ function spNameKopieren(k) {
     return false;
 }
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 /* O1: die Zeile "Passen Reiterleiste und Flaechen zusammen?" verbindet die
  * Pruefung der Namen (spot_selbsttest(), Quelltext) mit der Verschachtelung

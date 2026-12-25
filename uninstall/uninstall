@@ -83,6 +83,12 @@ case "$3" in
         fi ;;
 esac
 
+# plugininstall.pl ruft beim Entfernen jedes data/system/uninstall/<name>* auf; $2 ist der Name des entfernten Plugins.
+if [ -n "$2" ] && [ "$2" != "spotpreis" ]; then
+    echo "<INFO> Deinstallation von '$2' - dieses Skript gehoert zu 'spotpreis' und tut nichts."
+    exit 0
+fi
+
 PDIR=$3
 [ -n "$PDIR" ] || PDIR="spotpreis"
 BASE="${5:-$LBHOMEDIR}"
@@ -114,7 +120,7 @@ sp_wurzel_suchen() {
     done
     return 1
 }
-if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -d "$BASE/data/plugins" ]; then
+if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -d "$BASE/data/plugins" ] || [ ! -f "$BASE/config/system/general.json" ]; then
     BASE=$(sp_wurzel_suchen "$(dirname "$(readlink -f "$0")")") || BASE=""
 fi
 if [ -z "$BASE" ]; then
