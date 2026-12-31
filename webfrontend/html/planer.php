@@ -1094,7 +1094,8 @@ function plan_pfad($daten, $pfad)
  * Einen Wert in Wh je Zeitscheibe umrechnen.
  *
  * 'wh' ist die Energie der Scheibe selbst. 'w' und 'kw' sind eine
- * mittlere Leistung - daraus wird die Energie erst mit der Scheibenlaenge.
+ * mittlere Leistung - daraus wird die Energie erst mit der Laenge, fuer die
+ * sie gilt ($slotlen).
  * Wer das verwechselt, bekommt bei Viertelstunden den vierfachen Wert,
  * und die PV-Gutschrift greift viel zu frueh.
  */
@@ -1113,6 +1114,26 @@ function plan_nach_wh($wert, $einheit, $slotlen)
 }
 
 /**
+ * Wie lang ist ein Abschnitt der Quelle, in Sekunden? Der haeufigste Abstand
+ * zweier Zeitstempel - nicht der kleinste: forecast.solar nennt auch Sonnenauf-
+ * und -untergang, und nachts fehlen Werte. Bei Gleichstand der kleinere. Ohne
+ * zwei Zeitstempel gilt $ersatz (die Zeitscheibe).
+ */
+function plan_abschnitt($zeiten, $ersatz)
+{
+    $zeiten = array_values(array_unique(array_map('intval', (array) $zeiten)));
+    sort($zeiten);
+    $zahl = array();
+    for ($i = 1; $i < count($zeiten); $i++) {
+        $d = $zeiten[$i] - $zeiten[$i - 1];
+        $zahl[$d] = (isset($zahl[$d]) ? $zahl[$d] : 0) + 1;
+    }
+    if (!$zahl) { return max(1, (int) $ersatz); }
+    ksort($zahl);
+    return (int) array_search(max($zahl), $zahl, true);
+}
+
+/**
  * Eine PV-Prognose auswerten.
  *
  * Rueckgabe: array(ts => Wh), auf die Zeitscheiben gerundet. Liefert die
@@ -1120,6 +1141,16 @@ function plan_nach_wh($wert, $einheit, $slotlen)
  * liefert sie groebere, steht der Wert nur in der ersten Scheibe. Beides
  * ist besser als eine erfundene Verteilung - und beides steht so in der
  * Oberflaeche.
+ *
+ * ZEITSTEMPEL AM ENDE DES ABSCHNITTS: forecast.solar nennt je Wert das Ende
+ * ("always for the period from last timestamp to the timestamp in the key"),
+ * Solcast ebenso im Feld period_end. Solche Werte gehoeren in die Scheibe, in
+ * der der Abschnitt BEGINNT - sonst rueckt die ganze Prognose um einen
+ * Abschnitt nach hinten. Alle anderen Quellen gelten ab ihrem Zeitstempel.
+ *
+ * LEISTUNG MAL ABSCHNITT: ein Wert in W oder kW gilt fuer die Laenge des
+ * Abschnitts (plan_abschnitt()), nicht fuer die der Zeitscheibe. Zwei
+ * Halbstundenwerte zu 2 kW sind 2 kWh in der Stunde, nicht 4.
  *
  * Rueckgabe: array(Werte, Meldung). Bei einem Fehler ist Werte leer und
  * die Meldung sagt, woran es lag.
@@ -1144,12 +1175,14 @@ function plan_pv_lesen($daten, $art, $pfad, $zeitfeld, $wertfeld, $einheit, $slo
     }
     $slotlen = max(1, (int) $slotlen);
     $paare = array();
+    $am_ende = false;   // nennt der Zeitstempel das Ende des Abschnitts?
 
     if ($art === 'forecast_solar') {
         $k = plan_pfad($daten, 'result.watt_hours_period');
         if (!is_array($k)) { return array(array(), 'PFAD_LEER'); }
         foreach ($k as $zeit => $wert) { $paare[] = array($zeit, $wert); }
         $einheit = 'wh';
+        $am_ende = true;
 
     } elseif ($art === 'objekt') {
         $k = plan_pfad($daten, $pfad);
@@ -1162,6 +1195,7 @@ function plan_pv_lesen($daten, $art, $pfad, $zeitfeld, $wertfeld, $einheit, $slo
         $zf = trim((string) $zeitfeld);
         $wf = trim((string) $wertfeld);
         if ($zf === '' || $wf === '') { return array(array(), 'FELDNAMEN_FEHLEN'); }
+        $am_ende = strtolower($zf) === 'period_end';
         foreach ($k as $eintrag) {
             if (!is_array($eintrag) || !isset($eintrag[$zf], $eintrag[$wf])) { continue; }
             $paare[] = array($eintrag[$zf], $eintrag[$wf]);
@@ -1175,11 +1209,29 @@ function plan_pv_lesen($daten, $art, $pfad, $zeitfeld, $wertfeld, $einheit, $slo
     $unlesbar = 0;
     $ungueltig = 0;
     $betrag = 0.0;
+    $werte = array();
     foreach ($paare as $p) {
         $ts = is_numeric($p[0]) ? (int) $p[0] : strtotime((string) $p[0]);
         if ($ts === false || $ts <= 0 || !is_numeric($p[1])) { $unlesbar++; continue; }
+        $werte[] = array($ts, $p[1]);
+    }
+    $zeiten = array_column($werte, 0);
+    $abschnitt = plan_abschnitt($zeiten, $slotlen);
+    sort($zeiten);
+    $vorher = array();   // Zeitstempel => der davor
+    for ($i = 1; $i < count($zeiten); $i++) {
+        if ($zeiten[$i] > $zeiten[$i - 1]) { $vorher[$zeiten[$i]] = $zeiten[$i - 1]; }
+    }
+    foreach ($werte as $p) {
+        $ts = $p[0];
+        if ($am_ende) {
+            // Beginn: ein Abschnitt vorher, aber nie vor dem vorigen Zeitstempel
+            // (der letzte Wert des Tages reicht nur bis Sonnenuntergang).
+            $ts -= $abschnitt;
+            if (isset($vorher[$p[0]])) { $ts = max($ts, $vorher[$p[0]]); }
+        }
         $scheibe = $ts - ($ts % $slotlen);
-        $wh = plan_nach_wh($p[1], $einheit, $slotlen);
+        $wh = plan_nach_wh($p[1], $einheit, $abschnitt);
         if ($nur_positiv && $wh < 0) { $ungueltig++; continue; }
         /* EINE Pruefung auf Endlichkeit, und zwar ueber die Summe der
          * Betraege: ist sie endlich, ist es jeder Einzelwert und jede
@@ -2138,8 +2190,9 @@ function plan_selbsttest()
         array(count($bel), array_values($bel)), array(2, array(3.7, 3.7)));
 
     /* ---------- Fremde Auskuenfte ---------- */
-    $zeit1 = date('Y-m-d H:i:s', $t0);
-    $zeit2 = date('Y-m-d H:i:s', $t0 + 3600);
+    // Die Zeitstempel nennen das ENDE: 01:00 steht fuer 00:00 bis 01:00.
+    $zeit1 = date('Y-m-d H:i:s', $t0 + 3600);
+    $zeit2 = date('Y-m-d H:i:s', $t0 + 7200);
     $fs = array('result' => array('watt_hours_period' => array(
         $zeit1 => 800, $zeit2 => 1500)));
     list($pvw, $m) = plan_pv_lesen($fs, 'forecast_solar', '', '', '', 'wh', 3600);
@@ -2150,19 +2203,47 @@ function plan_selbsttest()
     /* Zwei Halbstundenwerte fallen in dieselbe Stundenscheibe und werden
      * addiert - nicht ueberschrieben. */
     $fs2 = array('result' => array('watt_hours_period' => array(
-        $zeit1 => 300, date('Y-m-d H:i:s', $t0 + 1800) => 500)));
+        date('Y-m-d H:i:s', $t0 + 1800) => 300, $zeit1 => 500)));
     list($pvw2, $m2) = plan_pv_lesen($fs2, 'forecast_solar', '', '', '', 'wh', 3600);
     $pruefe('Feinere Abschnitte werden aufaddiert', $pvw2[$t0], 800.0);
 
     /* Liste mit eigenen Feldnamen, Werte in kW - bei Viertelstunden ist
      * 1 kW eine Viertelstunde lang gleich 250 Wh. */
     $liste = array('forecasts' => array(
-        array('period_end' => $zeit1, 'pv_estimate' => 1.0),
-        array('period_end' => date('Y-m-d H:i:s', $t0 + 900), 'pv_estimate' => 2.0),
+        array('period_end' => date('Y-m-d H:i:s', $t0 + 900), 'pv_estimate' => 1.0),
+        array('period_end' => date('Y-m-d H:i:s', $t0 + 1800), 'pv_estimate' => 2.0),
     ));
     list($pvw3, $m3) = plan_pv_lesen($liste, 'liste', 'forecasts', 'period_end', 'pv_estimate', 'kw', 900);
     $pruefe('Liste in kW bei Viertelstunden: 1 kW -> 250 Wh',
         array($m3, $pvw3[$t0], $pvw3[$t0 + 900]), array('', 250.0, 500.0));
+
+    /* Solcast: Halbstundenmittel in kW, period_end. Zwei halbe Stunden zu 2 kW
+     * sind 2 kWh in der Stunde - nicht 4 -, und 11:00 gehoert zu 10-11 Uhr. */
+    $sc = array('forecasts' => array(
+        array('period_end' => gmdate('Y-m-d\TH:i:s', $t0 + 37800) . '.0000000Z', 'pv_estimate' => 2.0),
+        array('period_end' => gmdate('Y-m-d\TH:i:s', $t0 + 39600) . '.0000000Z', 'pv_estimate' => 2.0),
+        array('period_end' => gmdate('Y-m-d\TH:i:s', $t0 + 41400) . '.0000000Z', 'pv_estimate' => 1.0),
+    ));
+    $pruefe('Solcast: halbe Stunden in kW ergeben die Energie der Stunde, in der sie liegen',
+        plan_pv_lesen($sc, 'liste', 'forecasts', 'period_end', 'pv_estimate', 'kw', 3600),
+        array(array($t0 + 36000 => 2000.0, $t0 + 39600 => 500.0), ''));
+    $pruefe('Solcast bei Viertelstunden: die Tagessumme bleibt dieselbe',
+        array_sum(plan_pv_lesen($sc, 'liste', 'forecasts', 'period_end', 'pv_estimate', 'kw', 900)[0]), 2500.0);
+    /* forecast.solar nennt Sonnenaufgang (0 Wh) und Sonnenuntergang als eigene
+     * Zeitstempel; der letzte Abschnitt ist kuerzer als eine Stunde. */
+    $fs3 = array('result' => array('watt_hours_period' => array(
+        date('Y-m-d H:i:s', $t0 + 27893) => 0, date('Y-m-d H:i:s', $t0 + 28800) => 13,
+        date('Y-m-d H:i:s', $t0 + 32400) => 176, date('Y-m-d H:i:s', $t0 + 36000) => 300,
+        date('Y-m-d H:i:s', $t0 + 36589) => 4)));
+    $fs3w = plan_pv_lesen($fs3, 'forecast_solar', '', '', '', 'wh', 3600)[0];
+    $pruefe('forecast.solar: der Wert zu 09:00 gehoert zu 08-09 Uhr, der Rest bis Sonnenuntergang zu 10 Uhr',
+        array($fs3w[$t0 + 25200], $fs3w[$t0 + 28800], $fs3w[$t0 + 32400], $fs3w[$t0 + 36000]),
+        array(13.0, 176.0, 300.0, 4.0));
+    /* Ein anderes Zeitfeld gilt weiter ab seinem Zeitstempel. */
+    $pruefe('Liste mit eigenem Zeitfeld: der Wert gilt ab der genannten Zeit',
+        plan_pv_lesen(array('d' => array(array('zeit' => $t0, 'w' => 1000), array('zeit' => $t0 + 3600, 'w' => 500))),
+            'liste', 'd', 'zeit', 'w', 'w', 3600)[0],
+        array($t0 => 1000.0, $t0 + 3600 => 500.0));
 
     list($pvw4, $m4) = plan_pv_lesen($liste, 'liste', 'gibtsnicht', 'period_end', 'pv_estimate', 'kw', 900);
     $pruefe('Falscher Pfad wird gemeldet, nicht verschwiegen', $m4, 'PFAD_LEER');
@@ -3025,11 +3106,11 @@ function plan_selbsttest()
     list($w9, $m9) = plan_pv_lesen($pv_ein(array($t0 + 36000 => 0, $t0 + 39600 => 500)),
         'forecast_solar', '', '', '', 'wh', 3600);
     $pruefe('PV: 0 und 500 Wh werden angenommen',
-        array($w9, $m9), array(array($t0 + 36000 => 0.0, $t0 + 39600 => 500.0), ''));
+        array($w9, $m9), array(array($t0 + 32400 => 0.0, $t0 + 36000 => 500.0), ''));
     list($w9, $m9) = plan_pv_lesen($pv_ein(array($t0 + 36000 => -5000, $t0 + 39600 => 500)),
         'forecast_solar', '', '', '', 'wh', 3600, false);
     $pruefe('Lastgang: ein negativer Wert bleibt erlaubt, wenn der Aufrufer es sagt',
-        array($w9, $m9), array(array($t0 + 36000 => -5000.0, $t0 + 39600 => 500.0), ''));
+        array($w9, $m9), array(array($t0 + 32400 => -5000.0, $t0 + 36000 => 500.0), ''));
     list($w9, $m9) = plan_pv_lesen($pv_ein(array($t0 + 36000 => 1e308, $t0 + 37800 => 1e308)),
         'forecast_solar', '', '', '', 'wh', 3600, false);
     $pruefe('Lastgang: INF bleibt auch dort abgewiesen',
