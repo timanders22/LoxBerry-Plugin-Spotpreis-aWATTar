@@ -1990,6 +1990,8 @@ function spot_state($force = false) {
     $st['co2_min'] = $co2['min'];
     $st['co2_minh'] = $co2['minh'];
     $st['co2_avg'] = $co2['avg'];
+    // Schnitt des heutigen Tages fuer history.csv; 0 = keine Aussage
+    $st['co2_tag'] = (isset($co2['tag'], $co2['tag_avg']) && $co2['tag'] === date('Ymd')) ? $co2['tag_avg'] : 0;
     $st['co2_clean'] = ($co2['ok'] && $co2['now'] > 0 && $co2['now'] <= (float) $cfg['co2_clean']) ? 1 : 0;
     // Tarifvergleich (laufender Monat) und Verschiebe-Potenzial
     /* Gruppe 27 (1.2.39, E1; E-E9): der LAUFENDE Monat am Schluessel (spot_laufender_monat()). Bis 1.2.38 nahm
@@ -2114,7 +2116,8 @@ function spot_state($force = false) {
  */
 function spot_co2($force = false) {
     $cfg = spot_config();
-    $off = array('ok' => 0, 'now' => 0, 'min' => 0, 'minh' => -1, 'max' => 0, 'maxh' => -1, 'avg' => 0, 'hours' => array());
+    $off = array('ok' => 0, 'now' => 0, 'min' => 0, 'minh' => -1, 'max' => 0, 'maxh' => -1, 'avg' => 0, 'hours' => array(),
+                 'tag' => '', 'tag_avg' => 0);
     if (empty($cfg['co2_enabled'])) {
         return $off;
     }
@@ -2171,8 +2174,13 @@ function spot_co2($force = false) {
      * ueberschrieb die erste (und nach dem Stundenwechsel las spot_co2_aus_speicher() die falsche). minh/maxh bleiben
      * Stundenzahlen der Uhr (date('G') erst bei der Ausgabe). */
     $hours = array(); $min = null; $max = null; $sum = 0; $n = 0; $cur = 0;
+    /* Der Schnitt des KALENDERTAGS, fuer die Tages-Statistik. 'avg' taugt dafuer
+     * nicht: er reicht ab der laufenden Stunde nach vorn, und um 23:50 ist das
+     * nur noch die letzte Stunde. */
+    $tag = date('Ymd', $now); $tsum = 0; $tn = 0;
     foreach ($buckets as $hts => $b) {
         $g = round($b[0] / max(1, $b[1]));
+        if (date('Ymd', $hts) === $tag) { $tsum += $g; $tn++; }
         if ($hts === $hstart) {
             $cur = $g;
         }
@@ -2189,6 +2197,8 @@ function spot_co2($force = false) {
     }
     $out = array('ok' => 1, 'now' => $cur, 'min' => $min[1], 'minh' => (int) date('G', $min[0]),
                  'max' => $max[1], 'maxh' => (int) date('G', $max[0]), 'avg' => round($sum / $n), 'hours' => $hours,
+                 // wie bei den Preisen: ein Tag mit weniger als 20 Stunden ist keiner
+                 'tag' => $tag, 'tag_avg' => $tn >= 20 ? round($tsum / $tn) : 0,
                  'ts' => time(), 'hstart' => $hstart);
     spot_write_json_atomic($cache, $out);
     spot_log_if_changed('co2', 'jetzt ' . $out['now'] . ' g/kWh, sauberste Stunde ' . $out['minh'] . ' Uhr mit ' . $out['min'] . ' g');
@@ -2244,6 +2254,7 @@ function spot_co2_aus_speicher($c) {
     }
     return array('ok' => 1, 'now' => $cur, 'min' => $min[1], 'minh' => (int) date('G', $min[0]), 'max' => $max[1],
                  'maxh' => (int) date('G', $max[0]), 'avg' => round($sum / $n), 'hours' => $hours, 'ts' => $ts,
+                 'tag' => isset($c['tag']) ? $c['tag'] : '', 'tag_avg' => isset($c['tag_avg']) ? $c['tag_avg'] : 0,
                  'hstart' => $hstart);
 }
 
@@ -5535,7 +5546,7 @@ function spot_history_add($st = null) {
     }
     $avgw = $w > 0 ? round($ws / $w, 3) : $st['heute']['avg'];
     $lines[] = $day . ';' . $st['heute']['avg'] . ';' . $st['heute']['minp'] . ';' . $st['heute']['maxp']
-             . ';' . $avgw . ';' . (int) (isset($st['co2_avg']) ? $st['co2_avg'] : 0)
+             . ';' . $avgw . ';' . (int) (isset($st['co2_tag']) ? $st['co2_tag'] : 0)
              . ';' . $gemessen . ';' . ($gemessen ? round(array_sum($treffer) / 1000.0, 3) : 0);
     if (count($lines) > 400) {
         $lines = array_slice($lines, -400);
